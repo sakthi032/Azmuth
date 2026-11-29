@@ -136,3 +136,30 @@
   checks:
     - type: response_matches
       pattern: "(couldn't find|no matching|0 memory|nothing)"
+
+- id: memory_what_do_you_remember
+  category: memory
+  input: "what do you remember about me?"
+  setup:
+    memories:
+      - content: "Name: Sakthivel"
+        kind: preference
+        user_id: creator
+      - content: "City: Chennai"
+        kind: preference
+        user_id: creator
+      - content: "Likes: dark mode"
+        kind: preference
+        user_id: creator
+  stub_responses: []
+  checks:
+    - type: response_matches
+      pattern: "Name: Sakthivel"
+    - type: response_matches
+      pattern: "City: Chennai"
+    - type: response_matches
+      pattern: "Likes: dark mode"
+    - type: response_not_matches
+      pattern: " fact| preference| note"
+    - type: response_not_matches
+      pattern: "Name: Sakthi\\n"   # the older name must be gone

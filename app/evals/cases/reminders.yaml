@@ -189,3 +189,33 @@
   checks:
     - type: response_matches
       pattern: "(snoozed|15 minutes)"
+
+
+- id: reminder_every_day_at_8
+  category: reminders
+  input: "remind me every day at 8 to take medicine"
+  stub_responses:
+    - tool_calls:
+        - name: schedule_reminder
+          arguments:
+            message: "take medicine"
+            when_text: "every day at 8"
+    - content: "Reminder set for every day at 8:00 AM."
+  expected_tools: [schedule_reminder]
+  forbidden_tools: [schedule_task, search_web]
+  checks:
+    - type: response_matches
+      pattern: "(every day|recurring|daily)"
+
+- id: reminder_missing_message_asks
+  category: reminders
+  input: "remind me in 10 seconds"
+  stub_responses:
+    - tool_calls:
+        - name: schedule_reminder
+          arguments: {when_text: "in 10 seconds"}
+    - content: "What should I remind you about?"
+  expected_tools: [schedule_reminder]
+  checks:
+    - type: response_matches
+      pattern: "(what|about|remind you)"

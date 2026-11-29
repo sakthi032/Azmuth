@@ -54,8 +54,11 @@ from app.brain.planner import AutonomousPlanner, PlanStatus, StepStatus, is_plan
 from app.brain.loop_guard import LoopGuard, LoopDetectedError
 from app.llm.messages import ChatRequest, ChatResponse, ModelInfo
 from app.tools.base import Tool, ToolMetadata, ToolResult
-
+import time
+from pathlib import Path as _Path
 logger = get_logger("brain.pipeline")
+#: Seconds to wait for the first stream chunk before failing over.
+FIRST_TOKEN_TIMEOUT_SECONDS = 20.0
 
 @dataclass(frozen=True, slots=True)
 class ConfirmationRequest:
@@ -223,7 +226,10 @@ class Brain:
         on_delta: Callable[[str], Awaitable[None] | None] | None = None,
     ) -> BrainResponse:
         principal = principal or Principal.anonymous()
-
+        _t0 = time.monotonic()
+        timing: dict[str, float] = {}
+        def _mark(name: str) -> None:
+            timing[name] = round((time.monotonic() - _t0) * 1000, 1)
         session = self._sessions.get_or_create(
             conversation_id, language=user_input.language
         )
@@ -306,7 +312,7 @@ class Brain:
                 retrieval_context=retrieval_context,
             )
         )
-
+        _mark("prompt_built_ms")
         # ---- Autonomous Agent Planning for multi-step compound goals -----
         if is_planning_goal(user_input.text):
             try:
@@ -457,6 +463,7 @@ class Brain:
 
         for iteration in range(1, self._max_tool_iterations + 1):
             iterations = iteration
+            _iter_start = time.monotonic()
             if on_delta is not None and not tool_definitions:
                 response = await self._chat_stream_with_fallback(
                     purpose, tuple(messages),
@@ -468,6 +475,9 @@ class Brain:
                     purpose, tuple(messages), tools=tool_definitions,
                     routing_reason=routing_reason,
                 )
+            timing[f"llm_iter_{iteration}_ms"] = round(
+                (time.monotonic() - _iter_start) * 1000, 1,
+            )
             last_model = response.model or last_model
             last_provider = response.provider or last_provider
 
@@ -689,6 +699,17 @@ class Brain:
                 "BRAIN_EMPTY_RESPONSE) for the specific cause."
             )
         session.add_assistant_message(final_text)
+
+        _mark("total_ms")
+        logger.info(
+            "turn timing",
+            extra={
+                "event": "TURN_TIMING",
+                "session_id": session.id,
+                "iterations": iterations,
+                "timing": timing,
+            },
+        )
 
         # Auto-extract and store personal facts from user message
         try:
@@ -943,7 +964,37 @@ class Brain:
         model_name = getattr(provider, "model", "") or ""
         provider_name = getattr(provider, "name", "") or ""
 
-        async for chunk in provider.stream(request):
+        stream_iter = provider.stream(request).__aiter__()
+        try:
+            first_chunk = await asyncio.wait_for(
+                stream_iter.__anext__(),
+                timeout=FIRST_TOKEN_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "first-token timeout",
+                extra={
+                    "event": "FIRST_TOKEN_TIMEOUT",
+                    "provider": provider_name,
+                    "timeout_s": FIRST_TOKEN_TIMEOUT_SECONDS,
+                },
+            )
+            raise ProviderUnavailableError(
+                f"{provider_name} timed out waiting for first token "
+                f"({FIRST_TOKEN_TIMEOUT_SECONDS:.0f}s)"
+            )
+        except StopAsyncIteration:
+            return ChatResponse(
+                content="", tool_calls=(),
+                model=model_name, provider=provider_name,
+            )
+
+        async def _iter_from_first():
+            yield first_chunk
+            async for c in stream_iter:
+                yield c
+
+        async for chunk in _iter_from_first():
             tc = getattr(chunk, "tool_calls", None)
             if tc:
                 tool_calls.extend(tc)
@@ -1030,6 +1081,30 @@ class Brain:
         return "\n".join(lines)
 
 
+    def _ensure_memory_migrated(self, *, effective_user_id: str) -> None:
+        """Run the memory cleanup migration once per store.
+
+        Idempotent via a marker file. Failure is logged but never
+        blocks the user — the display formatter is a fallback.
+        """
+        marker = _Path("data/memory/.migration_v1_done")
+        if marker.is_file():
+            return
+        try:
+            from app.memory.cleanup import migrate_legacy_memories
+            stats = migrate_legacy_memories(
+                self._memory, user_id=effective_user_id,
+            )
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(
+                json.dumps(stats, indent=2), encoding="utf-8",
+            )
+        except Exception:
+            logger.exception(
+                "memory migration failed (will retry next time)",
+                extra={"event": "MEMORY_MIGRATION_FAILED"},
+            )
+
     async def _handle_memory_command(
         self,
         text: str,
@@ -1047,6 +1122,10 @@ class Brain:
             return None
 
         if action == "list":
+            # Run the one-time migration once per process, then reuse
+            # the cached result. Marker file makes it durable across
+            # restarts.
+            self._ensure_memory_migrated(effective_user_id=user_id)
             try:
                 self._memory.deduplicate_user_facts(user_id)
                 records = self._memory.list_for_user(user_id, limit=50)
@@ -1356,19 +1435,8 @@ def _detect_memory_command(text: str) -> tuple[str, str | None]:
 
 def _format_memory_list(records: list) -> str:
     """Render memory records for a 'what do you remember' reply."""
-    if not records:
-        return "I don't have any stored memories about you yet."
-    lines = [
-        f"Here's what I remember about you ({len(records)} item"
-        f"{'s' if len(records) != 1 else ''}):"
-    ]
-    for r in records:
-        kind = getattr(r, "kind", None)
-        kind_label = (
-            f" *{kind.value}*" if hasattr(kind, "value") else ""
-        )
-        lines.append(f"- {r.content}{kind_label}")
-    return "\n".join(lines)
+    from app.brain.memory_display import format_memory_list
+    return format_memory_list(records)
 
 
 _TRACEBACK_MARKERS = (

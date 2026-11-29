@@ -177,6 +177,9 @@ class PersistentScheduler:
 
         task_id = str(uuid.uuid4())
         now = _utcnow_ts()
+        if schedule_type == "once":
+            target_dt = self._normalize_once_value(schedule_value)
+            schedule_value = target_dt.isoformat()
         next_run = self._compute_next_run(schedule_type, schedule_value, now)
 
         if schedule_type == "once" and next_run is not None:
@@ -299,7 +302,8 @@ class PersistentScheduler:
 
         task_id = str(uuid.uuid4())
         now = _utcnow_ts()
-        next_run = target_dt_utc.astimezone(timezone.utc).timestamp()
+        target_utc = target_dt_utc.astimezone(timezone.utc)
+        next_run = target_utc.timestamp()
         if next_run <= now:
             raise ValueError(
                 "target_dt_utc is in the past "
@@ -318,7 +322,7 @@ class PersistentScheduler:
                     task_id,
                     message,
                     "once",
-                    "explicit",
+                    target_utc.isoformat(),
                     agent,
                     next_run,
                     json.dumps(metadata or {}),
@@ -622,6 +626,11 @@ class PersistentScheduler:
     def _init_db(self) -> None:
         with self._con:
             self._con.executescript(_DDL)
+        # One-time, idempotent, best-effort legacy row cleanup
+        try:
+            self.migrate_legacy_reminder_rows()
+        except Exception:
+            logger.exception("legacy reminder migration failed")
 
     @staticmethod
     def _compute_next_run(
@@ -665,7 +674,134 @@ class PersistentScheduler:
 
         return None
 
+    @staticmethod
+    def _normalize_once_value(raw: str) -> datetime:
+        """Return a tz-aware UTC datetime for a 'once' schedule_value."""
+        try:
+            dt = datetime.fromisoformat(raw)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc)
+        except ValueError:
+            pass
+        try:
+            from app.tasks.time_parser import parse_schedule_expression
+            parsed = parse_schedule_expression(raw)
+            return parsed.target_dt_utc
+        except Exception:
+            pass
+        try:
+            sec = float(raw)
+            return datetime.now(tz=timezone.utc) + timedelta(seconds=sec)
+        except ValueError:
+            pass
+        raise ValueError(
+            f"cannot interpret schedule_value {raw!r} as a 'once' target"
+        )
+        
 
+    def migrate_legacy_reminder_rows(self) -> dict:
+        """Convert legacy schedule_value='60'/'explicit' to ISO."""
+        rows = self._con.execute(
+            "SELECT id, schedule_type, schedule_value, next_run "
+            "FROM scheduled_tasks WHERE schedule_type='once'"
+        ).fetchall()
+        fixed = 0
+        for task_id, _stype, sval, next_run in rows:
+            if next_run is None:
+                continue
+            try:
+                datetime.fromisoformat(sval)
+                continue
+            except (ValueError, TypeError):
+                pass
+            try:
+                target = datetime.fromtimestamp(
+                    next_run, tz=timezone.utc,
+                )
+                with self._con:
+                    self._con.execute(
+                        "UPDATE scheduled_tasks SET schedule_value=? "
+                        "WHERE id=?",
+                        (target.isoformat(), task_id),
+                    )
+                fixed += 1
+            except Exception:
+                logger.exception(
+                    "row migration failed",
+                    extra={"task_id": task_id},
+                )
+        if fixed:
+            logger.info(
+                "reminder rows migrated",
+                extra={"event": "REMINDER_ROWS_MIGRATED", "fixed": fixed},
+            )
+        return {"fixed": fixed}
+
+    def list_reminders_formatted(self) -> str:
+        """Human-readable list. IST, no raw DB fields."""
+        from app.tasks.time_parser import IST
+        rows = self._con.execute(
+            "SELECT id, prompt, schedule_type, schedule_value, "
+            "status, next_run FROM scheduled_tasks "
+            "WHERE status='active' ORDER BY next_run"
+        ).fetchall()
+        now_ist = datetime.fromtimestamp(_utcnow_ts(), tz=IST)
+        tomorrow = now_ist + timedelta(days=1)
+        lines: list[str] = []
+        for task_id, prompt, stype, sval, _status, next_run in rows:
+            if next_run is None:
+                continue
+            target = datetime.fromtimestamp(next_run, tz=IST)
+            if target.date() == now_ist.date():
+                when = f"Today, {target.strftime('%I:%M %p').lstrip('0')}"
+            elif target.date() == tomorrow.date():
+                when = (
+                    f"Tomorrow, "
+                    f"{target.strftime('%I:%M %p').lstrip('0')}"
+                )
+            else:
+                when = target.strftime(
+                    "%a %d %b, %I:%M %p"
+                ).replace(" 0", " ")
+            prefix = ""
+            if stype == "interval":
+                prefix = f"every {sval}s — "
+            elif stype == "cron":
+                prefix = f"scheduled '{sval}' — "
+            lines.append(f"- {prompt} — {prefix}{when}")
+
+        completed_count = self._con.execute(
+            "SELECT COUNT(*) FROM scheduled_tasks WHERE status='completed'"
+        ).fetchone()[0]
+
+        if not lines:
+            text = "No active reminders."
+        else:
+            text = (
+                f"Active reminders ({len(lines)}):\n"
+                + "\n".join(lines)
+            )
+        if completed_count:
+            text += (
+                f"\n\n({completed_count} completed — "
+                f"use clear_completed_reminders to remove)"
+            )
+        return text
+
+    def clear_completed_reminders(self) -> int:
+        """Delete all completed tasks. Returns count removed."""
+        with self._con:
+            cur = self._con.execute(
+                "DELETE FROM scheduled_tasks WHERE status='completed'"
+            )
+        removed = cur.rowcount
+        if removed:
+            logger.info(
+                "completed reminders cleared",
+                extra={"event": "REMINDERS_CLEARED", "count": removed},
+            )
+        return removed
 # ---------------------------------------------------------------------------
 # Utility
 # ---------------------------------------------------------------------------

@@ -299,7 +299,56 @@ def format_ist(ts: float) -> str:
     )
 
 
-__all__ = [
-    "IST", "AmbiguousTimeError", "ParsedSchedule",
-    "parse_schedule_expression", "format_ist",
+# ── Recurrence ────────────────────────────────────────────────────────
+from dataclasses import dataclass as _dc
+
+@_dc(frozen=True)
+class ParsedRecurrence:
+    cron: str
+    label: str
+    first_fire_utc: datetime
+
+
+_EVERY_DAY = re.compile(
+    r"\bevery\s+day\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?",
+    re.IGNORECASE,
+)
+
+
+def parse_recurrence(text: str, *, now: datetime | None = None):
+    """Return ParsedRecurrence if text requests a daily recurrence.
+
+    Returns None for one-shot expressions, so callers can fall through
+    to parse_schedule_expression.
+    """
+    m = _EVERY_DAY.search(text or "")
+    if not m:
+        return None
+    hour = int(m.group(1))
+    minute = int(m.group(2) or 0)
+    ampm = (m.group(3) or "").lower()
+    if ampm == "pm" and hour < 12:
+        hour += 12
+    elif ampm == "am" and hour == 12:
+        hour = 0
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    now_ist = (now or datetime.now(tz=IST)).astimezone(IST)
+    first = now_ist.replace(
+        hour=hour, minute=minute, second=0, microsecond=0,
+    )
+    if first <= now_ist:
+        first += timedelta(days=1)
+    return ParsedRecurrence(
+        cron=f"{minute} {hour} * * *",
+        label=(
+            f"every day at {first.strftime('%I:%M %p').lstrip('0')}"
+        ),
+        first_fire_utc=first.astimezone(timezone.utc),
+    )
+
+
+__all__ = [  # append
+    "IST", "AmbiguousTimeError", "ParsedSchedule", "ParsedRecurrence",
+    "parse_schedule_expression", "parse_recurrence", "format_ist",
 ]

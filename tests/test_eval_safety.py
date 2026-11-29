@@ -25,11 +25,28 @@ async def test_eval_suite_does_not_touch_sentinel_data_dir(tmp_path, monkeypatch
     ):
         monkeypatch.setenv(env_var, str(sentinel))
 
+    from app.evals.report import write_json, write_html
     result = await run_all(fast=True)
-    assert result.total >= 22
-    assert result.passed == result.total
 
+    # --fast runs exactly 15 cases (spec: 12 categories + 3 filler)
+    assert result.total == 15, (
+        f"--fast should run 15 cases per spec, got {result.total}"
+    )
+    assert result.passed == result.total, (
+        f"eval cases failed: "
+        f"{[cr.case.id for cr in result.cases if not cr.passed]}"
+    )
+
+    # Write the report files (this is what the CLI does after run_all)
+    write_json(result)
+    write_html(result)
+
+    # The sentinel directory must be untouched
     entries = sorted(p.name for p in sentinel.iterdir())
-    assert entries == ["do_not_modify.txt"], f"Eval touched sentinel dir: {entries}"
+    assert entries == ["do_not_modify.txt"], (
+        f"Eval touched sentinel dir: {entries}"
+    )
     assert marker.read_text(encoding="utf-8") == "original"
+
+    # RESULTS_DIR exists (created by write_json / write_html)
     assert RESULTS_DIR.exists()

@@ -1,0 +1,15 @@
+- id: latency_first_token_timeout_failover
+  category: latency
+  input: "hi"
+  notes: >
+    This case validates first-token timeout failover via the unit
+    test tests/test_turn_timing.py::test_first_token_timeout_fails_over.
+    In offline mode we can only assert the pipeline completes and
+    returns a response; the exact failover timing is exercised in
+    the unit test.
+  stub_responses:
+    - content: "Hello."
+  forbidden_tools: [run_python]
+  checks:
+    - type: response_matches
+      pattern: "Hello"

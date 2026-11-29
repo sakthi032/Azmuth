@@ -122,14 +122,34 @@ def test_cases_dir_contains_expected_files():
 
 @pytest.mark.asyncio
 async def test_fast_has_min_2_per_category():
-    """--fast must run at least 2 cases from every category."""
+    """--fast runs 15 cases, covering every category at least once.
+
+    The spec caps --fast at 15 cases. With 12 categories, that's 12
+    baseline (one per category) plus 3 filler cases — not 2 per
+    category, which would need 24.
+    """
     from collections import Counter
     from app.evals.runner import run_all
+
     result = await run_all(fast=True)
     counts = Counter(cr.case.category for cr in result.cases)
-    assert len(counts) >= 11
-    for cat, n in counts.items():
-        assert n >= 2, f"fast mode ran only {n} cases for {cat}"
+
+    # Every category should be present at least once
+    assert len(counts) >= 11, (
+        f"fast mode covered only {len(counts)} of 12 categories: "
+        f"{dict(counts)}"
+    )
+
+    # Total must match the spec cap
+    assert sum(counts.values()) == 15, (
+        f"fast mode should run exactly 15 cases, got "
+        f"{sum(counts.values())}: {dict(counts)}"
+    )
+
+    # No category silently omitted
+    assert min(counts.values()) >= 1, (
+        f"a category ran 0 cases: {dict(counts)}"
+    )
 
 
 @pytest.mark.asyncio

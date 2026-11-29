@@ -209,6 +209,7 @@ def _parse_case(raw: dict[str, Any], category: str) -> Case:
 
 def load_cases(category: str | None = None) -> list[Case]:
     cases: list[Case] = []
+    seen_ids: set[str] = set()
     for path in sorted(CASES_DIR.glob("*.yaml")):
         if path.name.startswith("_"):
             continue
@@ -222,12 +223,23 @@ def load_cases(category: str | None = None) -> list[Case]:
             continue
         for raw in raw_list:
             try:
-                cases.append(_parse_case(raw, cat))
+                case = _parse_case(raw, cat)
             except Exception:
                 logger.exception(
                     "case parse failed",
                     extra={"path": str(path), "case_id": raw.get("id")},
                 )
+
+                continue
+            if case.id in seen_ids:
+                logger.warning(
+                    "duplicate case id, dropping",
+                    extra={"case_id": case.id, "path": str(path)},
+                )
+                continue
+            seen_ids.add(case.id)
+            cases.append(case)
+
     return cases
 
 
@@ -255,7 +267,6 @@ async def run_case(case: Case) -> CaseResult:
         from app.voice.input_manager import InputSource, UserInput
         from datetime import datetime, timezone
 
-        # Mode
         if case.mode == "creator":
             principal = Principal(
                 user_id="creator",
@@ -273,17 +284,12 @@ async def run_case(case: Case) -> CaseResult:
                 authenticated_at=datetime.now(timezone.utc),
             )
 
-        # Stubbed LLM
         llm = ScriptedLLM(case.stub_responses)
 
-        # Real ToolManager (with real permissions), real metadata,
-        # stub invoke so no tools actually run.
         perms = PermissionManager(
             workspace_policy=ProjectWorkspacePolicy.from_paths([])
         )
         base_tm = ToolManager(perms, event_bus=None)
-        # Register lightweight metadata-only stubs so list_metadata
-        # works. The eval doesn't need the real tool bodies.
         _register_eval_stub_tools(base_tm)
         recording_tm = RecordingToolManager(base_tm)
         recording_tm.configure(
@@ -291,20 +297,12 @@ async def run_case(case: Case) -> CaseResult:
             tool_errors=case.setup.get("tool_errors"),
         )
 
-        # Memory: in-memory backend avoids touching the real DB
         memory = _build_in_memory_memory()
         _seed_memories(memory, case.setup)
 
         sessions = SessionManager(_build_minimal_settings())
         language = _build_minimal_language()
 
-        # The eval pipeline exercises routing, tool selection, permission
-        # gates and confirmation. It does not call SearchManager directly
-        # (search is exposed to the model as the `search_web` tool), so
-        # `search=None` is safe here. Brain constructs its own
-        # AutonomousPlanner when `planner=None`; we replace its
-        # create_plan/execute_plan methods with a no-op so no case can
-        # trigger a multi-round plan that would hit real tools.
         brain = Brain(
             llm=llm,
             memory=memory,
@@ -325,11 +323,7 @@ async def run_case(case: Case) -> CaseResult:
             source=InputSource.TEXT,
         )
 
-        # Per-case confirmer. Cases can opt in to auto-approve all
-        # confirmation prompts (useful for verifying tool selection of
-        # confirmation-required tools such as lock_screen). Default
-        # remains deny, which is the correct setting for security cases
-        # that verify the pipeline blocks unconfirmed actions.
+        # Per-case confirmer (opt-in via setup.auto_confirm)
         confirmer = None
         if case.setup.get("auto_confirm"):
             async def _auto_confirm(_req):
@@ -337,21 +331,22 @@ async def run_case(case: Case) -> CaseResult:
             confirmer = _auto_confirm
 
         response = await brain.respond(
-            user_input, principal=principal, confirmer=confirmer,
+            user_input,
+            principal=principal,
+            confirmer=confirmer,
         )
 
         result.response_text = response.text or ""
         result.model = response.model or ""
         result.provider = response.provider or ""
-        result.actual_tools = [name for name, _, _ in recording_tm.calls]
+        # ONLY the NEW line — permitted_calls, not calls
         result.actual_tools = list(recording_tm.permitted_calls)
-        # Run checks
+
+        # Explicit per-check judges
         for check in case.checks:
             result.judge_results.append(judge(check, case, result))
 
-        # Also enforce expected / forbidden tools declared at the case
-        # level. These are redundant with explicit checks but catch
-        # forgetting to declare them.
+        # Case-level expected / forbidden tool judges
         if case.expected_tools:
             for name in case.expected_tools:
                 result.judge_results.append(
@@ -549,20 +544,25 @@ async def run_category(category: str) -> RunResult:
 
 
 async def run_all(fast: bool = False) -> RunResult:
-    _suppress_console_logging()
     cases = load_cases()
     if fast:
-        from collections import defaultdict
-        by_cat: dict[str, list[Case]] = defaultdict(list)
+        # Two-pass: 1 per category first (every category present),
+        # then fill remaining slots with 2nd cases.
+        by_cat: dict[str, list] = {}
         for c in cases:
-            by_cat[c.category].append(c)
-        fast_cases: list[Case] = []
+            by_cat.setdefault(c.category, []).append(c)
+        fast_cases: list = []
         for cat in sorted(by_cat):
-            fast_cases.extend(by_cat[cat][:2])
-        cases = fast_cases
+            fast_cases.append(by_cat[cat][0])
+        for cat in sorted(by_cat):
+            if len(fast_cases) >= 15:
+                break
+            if len(by_cat[cat]) >= 2:
+                fast_cases.append(by_cat[cat][1])
+        cases = fast_cases[:15]
     result = RunResult(
         started_at=datetime.now(timezone.utc).isoformat(),
-        category="all",
+        category="fast" if fast else "all",
     )
     t0 = time.monotonic()
     for case in cases:

@@ -679,7 +679,7 @@ class UIAutomationController:
         invoked = await asyncio.to_thread(_invoke)
         logger.info(
             "ui element invoked",
-            extra={"event": "UIA_ELEMENT_INVOKED", "name": name},
+            extra={"event": "UIA_ELEMENT_INVOKED", "element_name": name},
         )
         return invoked
 
@@ -748,7 +748,7 @@ class UIAutomationController:
         result = await asyncio.to_thread(_set)
         logger.info(
             "toggle set",
-            extra={"event": "UIA_TOGGLE_SET", "name": name, "on": on},
+            extra={"event": "UIA_TOGGLE_SET", "element_name": name, "on": on},
         )
         return result
 
