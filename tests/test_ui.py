@@ -86,7 +86,7 @@ def test_status_snapshot_as_dict_shape() -> None:
     payload = StatusSnapshot().as_dict()
     assert set(payload) == {
         "llm", "memory", "voice_input", "tts", "wake_word",
-        "search", "task_manager", "security", "ui",
+        "search", "task_manager", "security", "ui", "model_mode",
     }
 
 

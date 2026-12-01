@@ -219,10 +219,10 @@ def test_response_language_unknown_uses_session_when_available(
 def test_response_language_preserves_session_on_mixed(
     manager: LanguageManager,
 ) -> None:
-    # Tanglish detected as {en, ta}; established session is Tamil → answer in Tamil.
+    # Tanglish is now explicitly classified as ta-Latn.
     assert (
         manager.resolve_response_language("Chrome open pannu", session_language="ta")
-        == "ta"
+        == "ta-Latn"
     )
 
 

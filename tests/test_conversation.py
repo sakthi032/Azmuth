@@ -360,7 +360,7 @@ def test_session_language_flows_into_context(settings: Settings) -> None:
     s.add_user_message(first)
     s.add_assistant_message("இன்று வெயில் அதிகம்.")
 
-    # Next message is Tanglish; the resolved language should stay Tamil.
+    # Next message is Tanglish; the resolved language is ta-Latn.
     second = "Chrome open pannu"
     s.language = lang.resolve_response_language(second, session_language=s.language)
     s.add_user_message(second)
@@ -369,7 +369,7 @@ def test_session_language_flows_into_context(settings: Settings) -> None:
         s, system_prompt="You are Azmuth, reply in the session language."
     )
 
-    assert s.language == "ta"
+    assert s.language == "ta-Latn"
     assert messages[0].role is Role.SYSTEM
     assert messages[1].content == first
     assert messages[-1].content == second

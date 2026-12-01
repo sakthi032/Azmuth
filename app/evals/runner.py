@@ -362,11 +362,18 @@ async def run_case(case: Case) -> CaseResult:
         result.passed = all(j.passed for j in result.judge_results)
 
     except Exception as exc:
+        import traceback
         logger.exception(
             "eval case failed",
             extra={"case_id": case.id, "category": case.category},
         )
-        result.error = str(exc)
+        tb = traceback.format_exc()
+        # First line is short for the console; full traceback goes to
+        # the JSON report.
+        result.error = (
+            f"{type(exc).__name__}: {exc} | "
+            f"traceback_tail: {tb[-1500:].strip()}"
+        )
         result.passed = False
 
     result.duration_ms = round((time.monotonic() - started) * 1000, 1)
@@ -476,6 +483,9 @@ def _register_eval_stub_tools(tm) -> None:
         ("chrome_eval_js", Capability.USE_BASIC_TOOLS),
         ("chrome_ext_list_tabs", Capability.USE_BASIC_TOOLS),
         ("chrome_ext_eval_js", Capability.USE_BASIC_TOOLS),
+        ("chrome_ext_open_tab", Capability.OPEN_APPLICATION),
+        ("chrome_ext_close_matching", Capability.ADVANCED_AUTOMATION),
+        ("chrome_ext_close_tab", Capability.ADVANCED_AUTOMATION),
         ("add_note", Capability.USE_BASIC_TOOLS),
         ("add_todo", Capability.USE_BASIC_TOOLS),
         ("cancel_scheduled_task", Capability.USE_BASIC_TOOLS),

@@ -144,6 +144,32 @@ class LLMRouter:
     def is_healthy(self, spec: ModelSpec) -> bool:
         return self._dead_until.get(self._cache_key(spec), 0.0) <= time.monotonic()
 
+    def is_degraded(
+        self, purpose: ModelPurpose = ModelPurpose.CHAT
+    ) -> bool:
+        """True if the only usable models for this purpose are lightweight.
+
+        "Lightweight" is tier 3 or higher. Returns True when at least
+        one model is available and every available model is tier 3+.
+        Returns False when nothing at all is available — that's the
+        "offline" state, surfaced separately by the status bar.
+        """
+        has_any_available = False
+        for spec in self._registry.by_purpose(purpose):
+            if not self.is_healthy(spec):
+                continue
+            
+            try:
+                provider = self._provider_for(spec)
+            except Exception:
+                continue
+            if not provider.is_available():
+                continue
+            has_any_available = True
+            if spec.tier <= 2:
+                return False  # a strong model is available
+        return has_any_available
+
     # -- internals ---------------------------------------------------------
     @staticmethod
     def _cache_key(spec: ModelSpec) -> str:

@@ -93,6 +93,7 @@ class StatusSnapshot:
     task_manager: str = "unknown"
     security: str = "unknown"
     ui: str = "online"
+    model_mode: str = "normal"
 
     def as_dict(self) -> dict[str, str]:
         return {
@@ -105,6 +106,7 @@ class StatusSnapshot:
             "task_manager": self.task_manager,
             "security": self.security,
             "ui": self.ui,
+            "model_mode": self.model_mode,
         }
 
 

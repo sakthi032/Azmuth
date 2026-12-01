@@ -31,6 +31,13 @@ class StatusBar(tk.Frame):
         self._mode_lbl = tk.Label(self, text="RESTRICTED", bg=_SURF0,
                                   fg=_YELLOW, font=("Segoe UI", 9, "bold"))
         self._mode_lbl.pack(side="left", padx=(0, 16), pady=4)
+        # "limited model mode" badge — only visible when every
+        # healthy model for chat is a lightweight tier-3 fallback.
+        self._model_mode_lbl = tk.Label(
+            self, text="", bg=_SURF0, fg=_ORANGE,
+            font=("Segoe UI", 9, "italic"),
+        )
+        self._model_mode_lbl.pack(side="left", padx=(0, 16), pady=4)
 
         self._tasks_lbl = tk.Label(self, text="", bg=_SURF0,
                                    fg=_OVL1, font=("Segoe UI", 9))
@@ -74,10 +81,18 @@ class StatusBar(tk.Frame):
                 fg=_OVL1)
 
         status = state.status.as_dict()
+        model_mode = status.get("model_mode", "normal")
+        if model_mode == "limited":
+            self._model_mode_lbl.configure(
+                text="\u26a0 limited model mode", fg=_ORANGE,
+            )
+        else:
+            self._model_mode_lbl.configure(text="")
+
         non_online = [
             f"{n.upper()}={v}"
             for n, v in status.items()
-            if v not in ("online", "unknown")
+            if n != "model_mode" and v not in ("online", "unknown")
         ]
         summary = "  \u00b7  ".join(non_online) if non_online else "all systems nominal"
         self._subsys_lbl.configure(

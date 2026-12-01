@@ -83,10 +83,134 @@ class BrowserExtCloseMatchingTool(_ExtToolBase):
         "type": "object",
         "properties": {
             "match": {"type": "string", "minLength": 1, "maxLength": 200},
+            "query": {"type": "string", "minLength": 1, "maxLength": 200},
+            "tab_id": {"type": "integer"},
+            "confirmed": {"type": "boolean"},
         },
-        "required": ["match"],
+        "required": [],
         "additionalProperties": False,
     }
+
+    async def execute(
+        self,
+        *,
+        match: str | None = None,
+        query: str | None = None,
+        tab_id: int | None = None,
+        confirmed: bool = False,
+    ) -> dict[str, Any]:
+        from app.core.errors import AutomationError
+
+        bridge = get_bridge()
+        listing = await asyncio.to_thread(
+            bridge.send_command, self.browser, "list", {},
+        )
+        tabs = listing.get("tabs") or []
+        query_val = (match if match is not None else query) or ""
+
+        if tab_id is not None:
+            target = next((t for t in tabs if t.get("id") == tab_id), None)
+            if target is None:
+                raise AutomationError(f"no {self.browser} tab with id {tab_id}")
+        else:
+            if not query_val:
+                raise AutomationError("match/query or tab_id is required")
+            needle = query_val.lower()
+            hits = [
+                t for t in tabs
+                if needle in (t.get("title") or "").lower()
+                or needle in (t.get("url") or "").lower()
+            ]
+            if not hits:
+                raise AutomationError(
+                    f"no {self.browser} tab matched {query_val!r}. "
+                    f"Open tabs: {[(t.get('title') or '')[:60] for t in tabs[:10]]}"
+                )
+            if len(hits) > 1:
+                candidates = [
+                    {
+                        "id": t["id"],
+                        "title": t.get("title", ""),
+                        "url": t.get("url", ""),
+                        "active": bool(t.get("active", False)),
+                    }
+                    for t in hits
+                ]
+                numbered = "\n".join(
+                    f"{i}. {c['title'] or c['url']}"
+                    for i, c in enumerate(candidates, 1)
+                )
+                return {
+                    "status": "ambiguous",
+                    "browser": self.browser,
+                    "closed": 0,
+                    "ambiguous": True,
+                    "candidates": candidates,
+                    "matches": [
+                        {
+                            "tab_id": c["id"],
+                            "title": c["title"],
+                            "url": c["url"],
+                        }
+                        for c in candidates
+                    ],
+                    "numbered_list": numbered,
+                    "message": (
+                        f"{len(hits)} {self.browser} tabs match {query_val!r}:\n"
+                        f"{numbered}\n"
+                        "Ask the user which one to close (e.g. '1', '2', or 'both'), "
+                        f"then call {self.browser}_ext_close_tab with the chosen tab_id."
+                    ),
+                }
+            target = hits[0]
+
+        if target.get("active") and not confirmed:
+            return {
+                "status": "requires_confirm",
+                "browser": self.browser,
+                "closed": 0,
+                "requires_confirm": True,
+                "active_tab": {
+                    "tab_id": target["id"],
+                    "id": target["id"],
+                    "title": target.get("title", ""),
+                    "url": target.get("url", ""),
+                    "active": True,
+                },
+                "message": (
+                    "The only matching tab is the active tab in its window. "
+                    "It may hold unsaved form input. Ask the user to "
+                    "confirm before closing, then call "
+                    f"{self.browser}_ext_close_tab with tab_id="
+                    f"{target['id']}."
+                ),
+            }
+
+        await asyncio.to_thread(
+            bridge.send_command,
+            self.browser,
+            "close",
+            {"tab_id": target["id"]},
+        )
+        after = await asyncio.to_thread(
+            bridge.send_command, self.browser, "list", {},
+        )
+        remaining_tabs = after.get("tabs") or []
+        verified = all(t.get("id") != target["id"] for t in remaining_tabs)
+        return {
+            "status": "closed",
+            "browser": self.browser,
+            "closed": 1,
+            "ambiguous": False,
+            "closed_tab": {
+                "id": target["id"],
+                "title": target.get("title", ""),
+                "url": target.get("url", ""),
+            },
+            "closed_tabs": [target.get("title", "")],
+            "remaining_count": len(remaining_tabs),
+            "verified": verified,
+        }
 
 
 class BrowserExtOpenTabTool(_ExtToolBase):
@@ -98,11 +222,74 @@ class BrowserExtOpenTabTool(_ExtToolBase):
         "properties": {
             "url": {"type": "string", "minLength": 1, "maxLength": 2048},
             "active": {"type": "boolean"},
+            "focus_existing": {
+                "type": "boolean",
+                "description": (
+                    "Default true. When true, if any tab is already "
+                    "open on the same host as `url`, that tab is "
+                    "focused (and the browser window brought to front) "
+                    "instead of opening a new one. Set to false ONLY "
+                    "when the user explicitly says 'open a NEW tab' or "
+                    "'open in a new window'."
+                ),
+            },
         },
         "required": ["url"],
         "additionalProperties": False,
     }
 
+    async def execute(
+        self,
+        *,
+        url: str,
+        active: bool = True,
+        focus_existing: bool = True,
+    ) -> dict[str, Any]:
+        bridge = get_bridge()
+
+        if focus_existing:
+            from urllib.parse import urlparse
+            host = (urlparse(url).hostname or "").lower()
+            if host:
+                try:
+                    listing = await asyncio.to_thread(
+                        bridge.send_command, self.browser, "list", {},
+                    )
+                    tabs = listing.get("tabs") or []
+                    match = next(
+                        (
+                            t for t in tabs
+                            if host in (t.get("url") or "").lower()
+                        ),
+                        None,
+                    )
+                    if match and match.get("id") is not None:
+                        act = await asyncio.to_thread(
+                            bridge.send_command,
+                            self.browser,
+                            "activate",
+                            {"tab_id": match["id"]},
+                        )
+                        return {
+                            "browser": self.browser,
+                            "focused": True,
+                            "created": False,
+                            "tab_id": match["id"],
+                            "title": match.get("title", ""),
+                            "url": match.get("url", ""),
+                            **(act or {}),
+                        }
+                except Exception:
+                    # Non-fatal: fall through to create-new
+                    pass
+
+        result = await asyncio.to_thread(
+            bridge.send_command,
+            self.browser,
+            "open",
+            {"url": url, "active": active},
+        )
+        return {"browser": self.browser, "focused": False, "created": True, **result}
 
 class BrowserExtActivateTabTool(_ExtToolBase):
     action = "activate"
@@ -244,14 +431,30 @@ _SPECS: dict[type[_ExtToolBase], tuple[str, str]] = {
     ),
     BrowserExtCloseMatchingTool: (
         "ext_close_matching",
-        "Close every {display} tab whose title or URL contains the given "
-        "substring (case-insensitive). Preferred close tool — one call, "
-        "no need to list first.",
+        "Close a single {display} tab whose title or URL contains the "
+        "given substring (case-insensitive). Behaviour: "
+        "(1) exactly one match and it is NOT the active tab → close "
+        "it, response {closed: 1}; "
+        "(2) multiple matches → returns {ambiguous: true, matches: "
+        "[{tab_id, title, url}, ...]} WITHOUT closing anything — list "
+        "the matches and ask the user which specific tab to close, "
+        "then call ext_close_tab with the chosen tab_id; "
+        "(3) exactly one match but it IS the active tab → returns "
+        "{requires_confirm: true, active_tab} WITHOUT closing — ask "
+        "the user to confirm, then call ext_close_tab. "
+        "Never close the active tab silently: it may have unsaved "
+        "form input.",
     ),
     BrowserExtOpenTabTool: (
         "ext_open_tab",
-        "Open a URL in a new {display} tab. Set active=false for a "
-        "background tab.",
+        "Open a URL in {display}. By default (focus_existing=true) "
+        "this focuses an existing tab on the same host — it does NOT "
+        "open a new tab if the site is already open. Set "
+        "focus_existing=false ONLY when the user explicitly says "
+        "'open a NEW tab' or 'open in a new window'. Response shape: "
+        "{focused: true, tab_id, title, url} when it reused an "
+        "existing tab, {created: true, tab_id, title, url} when it "
+        "opened a new one.",
     ),
     BrowserExtActivateTabTool: (
         "ext_activate_tab",
@@ -335,7 +538,7 @@ def build_extension_tools(browser_names: tuple[str, ...]) -> tuple[Tool, ...]:
             object.__setattr__(instance, "browser", browser)
             object.__setattr__(instance, "name", f"{browser}_{suffix}")
             object.__setattr__(
-                instance, "description", desc.format(display=display)
+                instance, "description", desc.replace("{display}", display)
             )
             tools.append(instance)
     return tuple(tools)

@@ -125,6 +125,19 @@ class LanguageManager:
         if result.is_unknown:
             return session if session and session in self._profiles else self._default_language
 
+        # Tanglish: Latin script + Tamil romanised tokens, no Tamil
+        # script characters at all. Distinguished from mixed-script
+        # Tamil (which has script_hits["ta"] > 0) and from pure English
+        # (which has romanized_hits["ta"] == 0).
+        is_tanglish = (
+            result.is_mixed
+            and result.script_hits.get("en", 0) > 0
+            and result.script_hits.get("ta", 0) == 0
+            and result.romanized_hits.get("ta", 0) > 0
+        )
+        if is_tanglish:
+            return "ta-Latn"
+
         if result.is_mixed and session and session in result.detected:
             return session
 

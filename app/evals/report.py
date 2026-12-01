@@ -54,7 +54,8 @@ def render_console(result: RunResult) -> str:
         for cr in failures:
             lines.append(f"    - {cr.case.id}")
             if cr.error:
-                lines.append(f"        error: {cr.error}")
+                err_head = cr.error.split(" | traceback_tail:", 1)[0]
+                lines.append(f"        error: {err_head}")
             for jr in cr.judge_results:
                 if not jr.passed:
                     lines.append(f"        × {jr.reason}")

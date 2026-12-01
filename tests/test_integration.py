@@ -304,14 +304,14 @@ def test_session_language_preserved_across_turns(settings: Settings) -> None:
     first = _run(azmuth.respond(inputs.from_text("இன்று வானிலை என்ன?")))
     assert first.language == "ta"
 
-    # Next turn is Tanglish; the session language (Tamil) should stick.
+    # Next turn is Tanglish; resolved language is ta-Latn.
     second = _run(
         azmuth.respond(
             inputs.from_text("Chrome open pannu"),
             conversation_id=first.session_id,
         )
     )
-    assert second.language == "ta"
+    assert second.language == "ta-Latn"
 
 
 # ---------------------------------------------------------------------------

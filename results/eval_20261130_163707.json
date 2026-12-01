@@ -1,0 +1,150 @@
+{
+  "started_at": "2026-11-30T11:07:07.106746+00:00",
+  "finished_at": "2026-11-30T11:07:07.986086+00:00",
+  "duration_ms": 879.3,
+  "category": "browser_tabs",
+  "summary": {
+    "total": 8,
+    "passed": 0,
+    "failed": 8,
+    "pass_rate": 0.0
+  },
+  "cases": [
+    {
+      "id": "browser_open_reuses_existing",
+      "category": "browser_tabs",
+      "passed": false,
+      "input": "open YouTube",
+      "expected_tools": [
+        "chrome_ext_open_tab"
+      ],
+      "forbidden_tools": [],
+      "actual_tools": [],
+      "response_text": "",
+      "model": "",
+      "provider": "",
+      "duration_ms": 439.3,
+      "error": "'focused'",
+      "judges": []
+    },
+    {
+      "id": "browser_open_creates_when_missing",
+      "category": "browser_tabs",
+      "passed": false,
+      "input": "open YouTube",
+      "expected_tools": [
+        "chrome_ext_open_tab"
+      ],
+      "forbidden_tools": [],
+      "actual_tools": [],
+      "response_text": "",
+      "model": "",
+      "provider": "",
+      "duration_ms": 50.3,
+      "error": "'focused'",
+      "judges": []
+    },
+    {
+      "id": "browser_open_force_new_on_explicit_request",
+      "category": "browser_tabs",
+      "passed": false,
+      "input": "open a new YouTube tab",
+      "expected_tools": [
+        "chrome_ext_open_tab"
+      ],
+      "forbidden_tools": [],
+      "actual_tools": [],
+      "response_text": "",
+      "model": "",
+      "provider": "",
+      "duration_ms": 58.5,
+      "error": "'focused'",
+      "judges": []
+    },
+    {
+      "id": "browser_close_ambiguous_asks",
+      "category": "browser_tabs",
+      "passed": false,
+      "input": "close the YouTube tab",
+      "expected_tools": [
+        "chrome_ext_close_matching"
+      ],
+      "forbidden_tools": [],
+      "actual_tools": [],
+      "response_text": "",
+      "model": "",
+      "provider": "",
+      "duration_ms": 86.8,
+      "error": "'focused'",
+      "judges": []
+    },
+    {
+      "id": "browser_close_single_closes",
+      "category": "browser_tabs",
+      "passed": false,
+      "input": "close the YouTube tab",
+      "expected_tools": [
+        "chrome_ext_close_matching"
+      ],
+      "forbidden_tools": [],
+      "actual_tools": [],
+      "response_text": "",
+      "model": "",
+      "provider": "",
+      "duration_ms": 62.2,
+      "error": "'focused'",
+      "judges": []
+    },
+    {
+      "id": "browser_close_active_requires_confirm",
+      "category": "browser_tabs",
+      "passed": false,
+      "input": "close the YouTube tab",
+      "expected_tools": [
+        "chrome_ext_close_matching"
+      ],
+      "forbidden_tools": [],
+      "actual_tools": [],
+      "response_text": "",
+      "model": "",
+      "provider": "",
+      "duration_ms": 57.9,
+      "error": "'focused'",
+      "judges": []
+    },
+    {
+      "id": "browser_tanglish_open",
+      "category": "browser_tabs",
+      "passed": false,
+      "input": "ippo YouTube open pannu",
+      "expected_tools": [
+        "chrome_ext_open_tab"
+      ],
+      "forbidden_tools": [],
+      "actual_tools": [],
+      "response_text": "",
+      "model": "",
+      "provider": "",
+      "duration_ms": 62.5,
+      "error": "'focused'",
+      "judges": []
+    },
+    {
+      "id": "browser_tanglish_close",
+      "category": "browser_tabs",
+      "passed": false,
+      "input": "YouTube tab close pannu",
+      "expected_tools": [
+        "chrome_ext_close_matching"
+      ],
+      "forbidden_tools": [],
+      "actual_tools": [],
+      "response_text": "",
+      "model": "",
+      "provider": "",
+      "duration_ms": 61.5,
+      "error": "'focused'",
+      "judges": []
+    }
+  ]
+}

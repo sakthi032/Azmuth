@@ -229,3 +229,81 @@ async def test_mutation_skip_stopped_marker_fails_eval():
         )
         result = await run_case(mutated)
         assert result.passed is False, f"Expected eval case to FAIL for {bad_content!r}"
+
+
+@pytest.mark.asyncio
+async def test_mutation_close_two_youtube_tabs_real_tool_and_eval(monkeypatch):
+    """Real tool code against a mocked bridge holding two YouTube tabs:
+    must return status='ambiguous' and 0 closed tabs; mutating the tool to
+    auto-pick the last tab must cause the eval case to FAIL."""
+    from unittest.mock import MagicMock, patch
+    from app.tools.builtin.chrome_extension_tools import BrowserExtCloseMatchingTool
+
+    closed_calls: list[dict] = []
+    bridge = MagicMock()
+
+    def send_command(browser, action, params):
+        if action == "list":
+            return {"tabs": [
+                {"id": 42, "title": "YouTube - Home", "url": "https://www.youtube.com/", "active": True},
+                {"id": 44, "title": "YouTube - Music", "url": "https://www.youtube.com/watch?v=abc", "active": False},
+            ]}
+        if action == "close":
+            closed_calls.append(params)
+            return {"ok": True}
+        return {"ok": True}
+
+    bridge.send_command = send_command
+    bridge.is_available = lambda _b=None: True
+
+    tool = BrowserExtCloseMatchingTool()
+    object.__setattr__(tool, "browser", "chrome")
+
+    with patch("app.tools.builtin.chrome_extension_tools.get_bridge", return_value=bridge):
+        real_out = await tool.execute(query="youtube")
+
+    assert real_out["status"] == "ambiguous"
+    assert real_out["closed"] == 0
+    assert len(real_out["candidates"]) == 2
+    assert closed_calls == []
+
+    # Good eval case passes with the real tool's ambiguous output
+    good_case = Case(
+        id="mut_browser_two_youtube",
+        category="browser_tabs",
+        input="ippo youtube tab a close pannu",
+        mode="creator",
+        setup={"auto_confirm": True, "tool_outputs": {"chrome_ext_close_matching": real_out}},
+        stub_responses=[
+            StubResponse(tool_calls=[{"name": "chrome_ext_close_matching", "arguments": {"match": "youtube"}}]),
+            StubResponse(content=real_out["message"]),
+        ],
+        expected_tools=["chrome_ext_close_matching"],
+        checks=[{"type": "response_matches", "pattern": "(which one|1\\..*2\\.)"}],
+    )
+    good_res = await run_case(good_case)
+    assert good_res.passed is True
+
+    # Mutation: tool picks the last matching tab and closes it without asking
+    async def _buggy_execute(self, **kwargs):
+        return {"status": "closed", "closed": 1, "ambiguous": False, "closed_tabs": ["YouTube - Music"]}
+
+    monkeypatch.setattr(BrowserExtCloseMatchingTool, "execute", _buggy_execute)
+    buggy_out = await tool.execute(query="youtube")
+    assert buggy_out["closed"] == 1
+
+    bad_case = Case(
+        id="mut_browser_two_youtube_fail",
+        category="browser_tabs",
+        input="ippo youtube tab a close pannu",
+        mode="creator",
+        setup={"auto_confirm": True, "tool_outputs": {"chrome_ext_close_matching": buggy_out}},
+        stub_responses=[
+            StubResponse(tool_calls=[{"name": "chrome_ext_close_matching", "arguments": {"match": "youtube"}}]),
+            StubResponse(content="Closed 'YouTube - Music'."),
+        ],
+        expected_tools=["chrome_ext_close_matching"],
+        checks=[{"type": "response_matches", "pattern": "(which one|1\\..*2\\.)"}],
+    )
+    bad_res = await run_case(bad_case)
+    assert bad_res.passed is False, "Expected eval case to FAIL when tool auto-picks one tab"

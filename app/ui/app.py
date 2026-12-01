@@ -223,6 +223,8 @@ class AzmuthDesktopApp:
             "Azmuth is running. Type a message, or click Login as Creator "
             "to unlock advanced automation.")
 
+        # Initial model-mode probe — one shot at startup.
+        self._root.after(200, self._refresh_model_mode)
         # Reminder delivery: chat + toast + optional TTS on REMINDER_DUE.
         # Uses a lazy getter for the speech queue so it works whether or
         # not TTS is enabled.
@@ -366,6 +368,21 @@ class AzmuthDesktopApp:
     def _on_transcript_stream_change(self, _active: bool) -> None:
         self._sync_streaming_controls()
 
+    def _refresh_model_mode(self) -> None:
+        """Query the router for its degradation state and update the
+        status snapshot. Safe to call from any thread; the state change
+        is dispatched through the UI thread queue."""
+        try:
+            brain = self._brain
+            router = getattr(brain, "_llm_router", None) if brain else None
+            if router is None:
+                return
+            from app.llm.registry import ModelPurpose
+            mode = "limited" if router.is_degraded(ModelPurpose.CHAT) else "normal"
+            self._state.set_status(model_mode=mode)
+        except Exception:
+            logger.exception("refresh_model_mode failed")
+
     def _on_sandbox_result(self, event) -> None:
         """Decode image files and schedule inline rendering."""
         payload = dict(getattr(event, "payload", {}) or {})
@@ -455,6 +472,7 @@ class AzmuthDesktopApp:
 
         self._turn_in_flight = True
         self._post_to_ui(self._sync_streaming_controls)
+        self._post_to_ui(self._refresh_model_mode)
 
         async def _noop_delta(_delta: str) -> None:
             return None

@@ -444,7 +444,10 @@ class Brain:
         used_search = False
 
         vision_turn = is_vision_query(user_input.text)
-        purpose = detect_purpose(user_input.text, language=language_hint)
+        # detect_purpose matches on the base language code, so pass "ta"
+        # even when the display hint is "ta-Latn".
+        base_lang = language_hint.split("-", 1)[0].lower()
+        purpose = detect_purpose(user_input.text, language=base_lang)
         if vision_turn and purpose is ModelPurpose.FAST:
             purpose = ModelPurpose.CHAT
         routing_reason = (
@@ -759,6 +762,40 @@ class Brain:
             return ModelPurpose.CHAT, reason
         return purpose, routing_reason
 
+    def _candidates_for_turn(
+        self,
+        effective_purpose: ModelPurpose,
+        *,
+        has_tools: bool,
+    ) -> list:
+        """Select healthy candidate models for a turn.
+
+        Tool-calling turns must use CHAT/REASONING tier<=2 models and never
+        route to lightweight tier>=3 (e.g. nemotron-3.5-lightning) while any
+        capable CHAT or REASONING model is healthy.
+        """
+        raw = list(self._llm_router.registry.by_purpose(
+            effective_purpose, local_only=self._prefer_local
+        ))
+        healthy = [s for s in raw if self._llm_router.is_healthy(s)]
+        if not has_tools:
+            return healthy or raw
+
+        capable = [s for s in healthy if s.tier <= 2]
+        seen = {(s.provider, s.name) for s in capable}
+        if effective_purpose is not ModelPurpose.REASONING:
+            for s in self._llm_router.registry.by_purpose(
+                ModelPurpose.REASONING, local_only=self._prefer_local
+            ):
+                if s.tier <= 2 and self._llm_router.is_healthy(s):
+                    key = (s.provider, s.name)
+                    if key not in seen:
+                        capable.append(s)
+                        seen.add(key)
+        if capable:
+            return capable
+        return healthy or raw
+
     async def _chat_with_fallback(
         self,
         purpose: ModelPurpose,
@@ -792,9 +829,7 @@ class Brain:
             return await self._llm.chat(request)
 
         last_exception: Exception | None = None
-        candidates = self._llm_router.registry.by_purpose(
-            effective_purpose, local_only=self._prefer_local
-        )
+        candidates = self._candidates_for_turn(effective_purpose, has_tools=bool(tools))
         for spec in candidates:
             try:
                 provider = self._llm_router.for_model(spec.name)
@@ -903,9 +938,7 @@ class Brain:
                 return await self._llm.chat(request)
 
         last_exception: Exception | None = None
-        candidates = self._llm_router.registry.by_purpose(
-            effective_purpose, local_only=self._prefer_local
-        )
+        candidates = self._candidates_for_turn(effective_purpose, has_tools=bool(tools))
         for spec in candidates:
             try:
                 provider = self._llm_router.for_model(spec.name)

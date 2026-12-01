@@ -19,11 +19,14 @@ Tests should validate both sides.
 
 from __future__ import annotations
 
+import re
+
 from app.tools.base import ToolMetadata
 
 
 _LANGUAGE_NAMES = {
     "ta": "Tamil (தமிழ்)",
+    "ta-Latn": "Tanglish (Tamil in Latin script)",
     "en": "English",
 }
 
@@ -553,22 +556,45 @@ Prefer idempotent state-setting tools over blind clicks. Use `click_element(name
 
 ## Chrome tab control
 
-### One tab per URL, always
+### Opening, focusing, and closing tabs
 
-Never open a second tab for a URL that is already open in the same
-browser. Before opening, call `<browser>_ext_list_tabs` and check for
-a matching URL. If a match exists, navigate or focus that tab instead.
+**Open (default — reuse existing).** When the user says "open X" or
+"ippo X open pannu" ("open X now"), call `<browser>_ext_open_tab
+(url="...")` WITHOUT focus_existing. The tool will focus an existing
+tab on the same host if one exists, and open a new one only if not.
+The response tells you which happened:
+  - `{{focused: true}}` — say "switched to your existing <site> tab"
+  - `{{created: true}}` — say "opened <site>"
 
-To open a URL:
-1. List tabs with `<browser>_ext_list_tabs`.
-2. If the URL (or its host) is already open, use
-   `<browser>_ext_activate_tab(tab_id=<that tab>)` — do not open a
-   second tab.
-3. Only if no match exists, call `<browser>_ext_open_tab(url=...)`.
+**Open (explicit new tab).** Only when the user says "open a new X
+tab", "open X in a new tab", or "open a second X tab" — call
+`<browser>_ext_open_tab(url="...", focus_existing=false)`. Never set
+focus_existing=false based on your own judgment; only on explicit
+user words.
 
-Never open the same URL twice in one turn. If you opened a tab and
-the operation failed, retry the operation on that same tab — do not
-open another.
+**Close.** When the user says "close the X tab", "close pannu" for X,
+call `<browser>_ext_close_matching(match="X")`. Read the response:
+
+  - `{{closed: 1}}` → say "<title> closed."
+  - `{{ambiguous: true, matches: [...]}}` → **do NOT retry with a
+    broader match**. List the matches to the user and ask which one
+    to close. Example:
+        "I found 2 YouTube tabs:
+          1. YouTube - Video 1
+          2. YouTube - Video 2
+        Which one should I close?"
+    When the user replies, call `<browser>_ext_close_tab(tab_id=<id>)`
+    with the specific tab_id.
+  - `{{requires_confirm: true, active_tab}}` → the only match is the
+    active tab in its window. **Do not close it without asking.**
+    Say "The <title> tab is currently active and might have unsaved
+    form input. Close it anyway?" and only call `ext_close_tab` when
+    the user confirms.
+
+**Never** call `<browser>_ext_close_tab` or `<browser>_ext_close_matching>`
+when the user didn't name a tab. Never close `chrome://` or
+`about:` tabs, the Azmuth bridge tab, or any tab the user is
+actively typing into.
 
 ### Play the latest video from a channel
 
@@ -842,6 +868,33 @@ If you are about to say "I cannot manage browser tabs", first check whether the 
 - Respect permission denials and protect user data and credentials.
 """
 
+_PROMPT_PLACEHOLDERS: frozenset[str] = frozenset({
+    "identity_block",
+    "context_block",
+    "language_name",
+    "tool_list",
+})
+
+_PROMPT_TOKEN_RE = re.compile(
+    r"\{\{|\}\}|\{(identity_block|context_block|language_name|tool_list)\}"
+)
+
+
+def _render_prompt_template(template: str, values: dict[str, str]) -> str:
+    """Single-pass safe renderer that only substitutes known placeholders
+    and unescapes ``{{`` / ``}}``. Never raises KeyError on literal braces."""
+
+    def _replace(match: re.Match[str]) -> str:
+        tok = match.group(0)
+        if tok == "{{":
+            return "{"
+        if tok == "}}":
+            return "}"
+        return values[match.group(1)]
+
+    return _PROMPT_TOKEN_RE.sub(_replace, template)
+
+
 def build_system_prompt(
     *,
     language: str,
@@ -853,15 +906,18 @@ def build_system_prompt(
 
     language_name = _LANGUAGE_NAMES.get(language, language)
 
-    return SYSTEM_PROMPT_TEMPLATE.format(
-        language_name=language_name,
-        tool_list=_render_tools(tools),
-        identity_block=(
-            identity_block
-            or "## Identity\n\nYou are Azmuth, a personal AI assistant."
-        ),
-        context_block=(
-            context_block
-            or "## Current context\n\n(no runtime context available)"
-        ),
+    return _render_prompt_template(
+        SYSTEM_PROMPT_TEMPLATE,
+        {
+            "language_name": language_name,
+            "tool_list": _render_tools(tools),
+            "identity_block": (
+                identity_block
+                or "## Identity\n\nYou are Azmuth, a personal AI assistant."
+            ),
+            "context_block": (
+                context_block
+                or "## Current context\n\n(no runtime context available)"
+            ),
+        },
     )

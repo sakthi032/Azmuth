@@ -278,10 +278,9 @@ def test_input_manager_from_text_tamil(input_manager: InputManager) -> None:
 def test_input_manager_from_text_respects_session_language(
     input_manager: InputManager,
 ) -> None:
-    # Tanglish is mixed; the established session language wins when it is
-    # among the detected set.
+    # Tanglish is classified as ta-Latn even when session_language="ta".
     user_input = input_manager.from_text("Chrome open pannu", session_language="ta")
-    assert user_input.language == "ta"
+    assert user_input.language == "ta-Latn"
 
 
 def test_input_manager_from_text_unknown_falls_back_to_default(

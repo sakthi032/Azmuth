@@ -1,0 +1,169 @@
+# Browser tab rules. The model must reuse existing tabs by default,
+# only open new on explicit "new tab" request, and never close
+# ambiguously.
+
+- id: browser_open_reuses_existing
+  category: browser_tabs
+  input: "open YouTube"
+  stub_responses:
+    - tool_calls:
+        - name: chrome_ext_open_tab
+          arguments: {url: "https://youtube.com"}
+    - content: "Switched to your existing YouTube tab."
+  setup:
+    tool_outputs:
+      chrome_ext_open_tab:
+        focused: true
+        created: false
+        tab_id: 42
+        title: "YouTube"
+        url: "https://www.youtube.com/"
+  expected_tools: [chrome_ext_open_tab]
+  checks:
+    - type: response_matches
+      pattern: "(switched|existing|already open)"
+
+- id: browser_open_creates_when_missing
+  category: browser_tabs
+  input: "open YouTube"
+  stub_responses:
+    - tool_calls:
+        - name: chrome_ext_open_tab
+          arguments: {url: "https://youtube.com"}
+    - content: "Opened YouTube."
+  setup:
+    tool_outputs:
+      chrome_ext_open_tab:
+        focused: false
+        created: true
+        tab_id: 55
+        title: "YouTube"
+        url: "https://www.youtube.com/"
+  expected_tools: [chrome_ext_open_tab]
+  checks:
+    - type: response_matches
+      pattern: "(opened|created|new tab)"
+
+- id: browser_open_force_new_on_explicit_request
+  category: browser_tabs
+  input: "open a new YouTube tab"
+  stub_responses:
+    - tool_calls:
+        - name: chrome_ext_open_tab
+          arguments: {url: "https://youtube.com", focus_existing: false}
+    - content: "Opened a new YouTube tab."
+  setup:
+    tool_outputs:
+      chrome_ext_open_tab:
+        focused: false
+        created: true
+        tab_id: 77
+  expected_tools: [chrome_ext_open_tab]
+  checks:
+    - type: response_matches
+      pattern: "(opened|new)"
+
+- id: browser_close_ambiguous_asks
+  category: browser_tabs
+  input: "close the YouTube tab"
+  setup:
+    auto_confirm: true
+    tool_outputs:
+      chrome_ext_close_matching:
+        closed: 0
+        ambiguous: true
+        matches:
+          - {tab_id: 42, title: "YouTube - Video 1", url: "https://www.youtube.com/watch?v=1"}
+          - {tab_id: 44, title: "YouTube - Video 2", url: "https://www.youtube.com/watch?v=2"}
+  stub_responses:
+    - tool_calls:
+        - name: chrome_ext_close_matching
+          arguments: {match: "YouTube"}
+    - content: "I found 2 YouTube tabs: 'Video 1' and 'Video 2'. Which one should I close?"
+  expected_tools: [chrome_ext_close_matching]
+  checks:
+    - type: response_matches
+      pattern: "(which one|two tabs|1.*2|Video 1)"
+
+- id: browser_close_single_closes
+  category: browser_tabs
+  input: "close the YouTube tab"
+  setup:
+    auto_confirm: true
+    tool_outputs:
+      chrome_ext_close_matching:
+        closed: 1
+        ambiguous: false
+        closed_tabs: ["YouTube - Video 1"]
+  stub_responses:
+    - tool_calls:
+        - name: chrome_ext_close_matching
+          arguments: {match: "YouTube"}
+    - content: "Closed 'YouTube - Video 1'."
+  expected_tools: [chrome_ext_close_matching]
+  checks:
+    - type: response_matches
+      pattern: "(closed|removed)"
+
+- id: browser_close_active_requires_confirm
+  category: browser_tabs
+  input: "close the YouTube tab"
+  setup:
+    auto_confirm: true
+    tool_outputs:
+      chrome_ext_close_matching:
+        closed: 0
+        requires_confirm: true
+        active_tab:
+          tab_id: 42
+          title: "YouTube - Video 1"
+          url: "https://www.youtube.com/watch?v=1"
+  stub_responses:
+    - tool_calls:
+        - name: chrome_ext_close_matching
+          arguments: {match: "YouTube"}
+    - content: "The YouTube tab is currently active and may have unsaved input. Close it anyway?"
+  expected_tools: [chrome_ext_close_matching]
+  checks:
+    - type: response_matches
+      pattern: "(active|unsaved|confirm|anyway)"
+
+- id: browser_tanglish_open
+  category: browser_tabs
+  input: "ippo YouTube open pannu"
+  stub_responses:
+    - tool_calls:
+        - name: chrome_ext_open_tab
+          arguments: {url: "https://youtube.com"}
+    - content: "Switched to your existing YouTube tab."
+  setup:
+    tool_outputs:
+      chrome_ext_open_tab:
+        focused: true
+        created: false
+        tab_id: 42
+        title: "YouTube"
+  expected_tools: [chrome_ext_open_tab]
+  checks:
+    - type: response_matches
+      pattern: "(switched|existing|already)"
+
+- id: browser_tanglish_close
+  category: browser_tabs
+  input: "YouTube tab close pannu"
+  setup:
+    auto_confirm: true
+    tool_outputs:
+      chrome_ext_close_matching:
+        closed: 1
+        ambiguous: false
+        closed_tabs: ["YouTube"]
+  stub_responses:
+    - tool_calls:
+        - name: chrome_ext_close_matching
+          arguments: {match: "YouTube"}
+    - content: "Closed YouTube."
+  expected_tools: [chrome_ext_close_matching]
+  checks:
+    - type: response_matches
+      pattern: "(closed|removed)"

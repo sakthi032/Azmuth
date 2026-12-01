@@ -275,7 +275,7 @@ def test_tanglish_input_does_not_flip_session_language(make_azmuth) -> None:
             conversation_id=first.session_id,
         )
     )
-    assert second.language == "ta"
+    assert second.language == "ta-Latn"
 
 
 # ---------------------------------------------------------------------------
